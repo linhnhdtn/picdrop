@@ -1,44 +1,8 @@
-// Browser-only helpers: share sheet, clipboard, zip download, online state.
+// Browser-only helpers: downloads, clipboard, zip download, online state.
 import { useSyncExternalStore } from "react";
 import type { ImageDto } from "./images";
 
 export type { ImageDto };
-
-/** Touch device with the Web Share API for files (iOS Safari, Android Chrome). */
-export function canShareFiles(): boolean {
-  if (typeof navigator === "undefined" || !navigator.canShare) return false;
-  if (!matchMedia("(pointer: coarse)").matches) return false; // desktop: plain download
-  try {
-    return navigator.canShare({
-      files: [new File([""], "x.jpg", { type: "image/jpeg" })],
-    });
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Mobile: open the share sheet so iOS can "Save Image" into Photos.
- * Returns false when sharing is unavailable, so the caller falls back to a download.
- */
-export async function shareImages(images: ImageDto[]): Promise<boolean> {
-  if (!canShareFiles()) return false;
-  const files = await Promise.all(
-    images.map(async (img) => {
-      const res = await fetch(`${img.downloadUrl}?inline=1`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return new File([await res.blob()], img.name, { type: img.mimeType });
-    }),
-  );
-  if (!navigator.canShare({ files })) return false;
-  try {
-    await navigator.share({ files });
-  } catch (e) {
-    if ((e as DOMException).name === "AbortError") return true; // user closed the sheet
-    throw e;
-  }
-  return true;
-}
 
 export function downloadOne(img: ImageDto) {
   const a = document.createElement("a");

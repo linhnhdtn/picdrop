@@ -10,7 +10,7 @@ export async function GET(
   const img = await findImage((await ctx.params).id);
   if (!img) return notFound();
   const obj = await getObjectStream(img.storageKey);
-  // ?inline=1: the full-screen viewer and the mobile share sheet (fetch → File).
+  // ?inline=1: the full-screen viewer.
   const inline = new URL(req.url).searchParams.has("inline");
   return new Response(obj.stream, {
     headers: {
@@ -20,7 +20,7 @@ export async function GET(
         img.originalName,
         inline ? "inline" : "attachment",
       ),
-      // Inline = viewer/share: an original never changes for its id, so the browser may keep it.
+      // Inline = viewer: an original never changes for its id, so the browser may keep it.
       "Cache-Control": inline ? "private, max-age=86400" : "private, no-store",
     },
   });

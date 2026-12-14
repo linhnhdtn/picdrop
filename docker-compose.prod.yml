@@ -1,0 +1,39 @@
+# Production override (server): images are built elsewhere and loaded, nothing is built here.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  db:
+    ports: !reset []
+    <<: *logging
+  minio:
+    ports: !reset []
+    <<: *logging
+  migrate:
+    image: picdrop-migrate
+    pull_policy: never
+  app:
+    image: picdrop-app
+    pull_policy: never
+    <<: *logging
+  nginx:
+    ports: !override ["80:80", "443:443"]
+    volumes: !override
+      - ./nginx/common.conf:/etc/nginx/conf.d/00-common.conf:ro
+      - ./nginx/app.inc:/etc/nginx/app.inc:ro
+      # prod.conf = HTTPS; NGINX_CONF=default.conf only for the very first certificate.
+      - ./nginx/${NGINX_CONF:-prod.conf}:/etc/nginx/conf.d/default.conf:ro
+      - ./certbot/www:/var/www/certbot:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+    <<: *logging
+
+  # Not started by `up`: `docker compose run --rm certbot renew` (cron, see README).
+  certbot:
+    image: certbot/certbot
+    profiles: ["certbot"]
+    volumes:
+      - ./certbot/www:/var/www/certbot
+      - ./certbot/conf:/etc/letsencrypt

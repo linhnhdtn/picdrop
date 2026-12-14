@@ -1,7 +1,7 @@
 // Shared limits and small pure helpers (no Node-only imports: used client-side too).
 
-export const MAX_FILE_MB = Number(process.env.MAX_FILE_MB ?? 10);
-export const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
+// No per-image size limit: Nginx caps one request (= one image from the uploader) at 200 MB,
+// sharp caps decoding at 50 MP.
 export const MAX_FILES_PER_REQUEST = Number(
   process.env.MAX_FILES_PER_REQUEST ?? 20,
 );

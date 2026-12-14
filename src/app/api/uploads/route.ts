@@ -1,20 +1,17 @@
+import { cookies } from "next/headers";
 import { ImageError } from "@/lib/image";
 import { saveImage, type ImageDto } from "@/lib/images";
-import {
-  MAX_FILE_BYTES,
-  MAX_FILE_MB,
-  MAX_FILES_PER_REQUEST,
-} from "@/lib/validators";
+import { SESSION_COOKIE, verifySession } from "@/lib/session";
+import { MAX_FILES_PER_REQUEST } from "@/lib/validators";
 
 type Result =
   | { name: string; ok: true; image: ImageDto }
   | { name: string; ok: false; status: number; error: string };
 
 export async function POST(req: Request) {
-  // Reject oversized bodies before reading them (Nginx caps at 200 MB too).
-  const maxBody = MAX_FILES_PER_REQUEST * MAX_FILE_BYTES + 1024 * 1024;
-  if (Number(req.headers.get("content-length") ?? 0) > maxBody) {
-    return Response.json({ error: "Dữ liệu gửi lên quá lớn" }, { status: 413 });
+  // Auth here, not in proxy.ts: the proxy buffers request bodies and cuts them at 10 MB.
+  if (!verifySession((await cookies()).get(SESSION_COOKIE)?.value)) {
+    return Response.json({ error: "Chưa đăng nhập" }, { status: 401 });
   }
 
   let form: FormData;
@@ -44,15 +41,6 @@ export async function POST(req: Request) {
   // One by one: sharp is CPU-heavy, and one bad file must not sink the others.
   const results: Result[] = [];
   for (const file of files) {
-    if (file.size > MAX_FILE_BYTES) {
-      results.push({
-        name: file.name,
-        ok: false,
-        status: 413,
-        error: `Ảnh vượt quá ${MAX_FILE_MB} MB`,
-      });
-      continue;
-    }
     try {
       const image = await saveImage(
         file.name,

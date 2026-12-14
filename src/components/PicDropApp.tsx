@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useOnline, type ImageDto } from "@/lib/client";
 import { MAX_ZIP_FILES } from "@/lib/validators";
 import { Gallery, type ListState } from "./Gallery";
+import { logout } from "@/app/login/actions";
 import { LogoIcon } from "./icons";
 import { InstallButton, ServiceWorker } from "./Pwa";
 import { Uploader } from "./Uploader";
@@ -144,6 +145,19 @@ export function PicDropApp() {
               Thư viện
             </a>
             <InstallButton />
+            <button
+              type="button"
+              onClick={async () => {
+                // Shared devices: drop cached lists/thumbnails, not just the cookie.
+                if ("caches" in window) {
+                  for (const k of await caches.keys()) await caches.delete(k);
+                }
+                await logout();
+              }}
+              className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Đăng xuất
+            </button>
           </nav>
         </div>
       </header>

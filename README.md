@@ -47,7 +47,7 @@ Service worker chỉ chạy ở bản production (cổng 8080). MinIO console: h
 | POST   | `/api/uploads`                   | multipart `files` (≤20 file, ≤10 MB), kết quả theo từng file |
 | GET    | `/api/images?q=&cursor=`         | 24 ảnh/trang, tìm không dấu                               |
 | GET    | `/api/images/:id/thumb`          | WEBP 480px, cache immutable                               |
-| GET    | `/api/images/:id/download`       | ảnh gốc, tên file UTF-8 (`?inline=1` cho share sheet)     |
+| GET    | `/api/images/:id/download`       | ảnh gốc, tên file UTF-8 (`?inline=1` cho trình xem ảnh) |
 | POST   | `/api/images/zip`                | `{ ids: [] }` hoặc `{ all: true }`, ≤200 ảnh / 1 GB, stream |
 | DELETE | `/api/images/:id`                | xoá mềm                                                   |
 | GET    | `/api/health` · `/api/version`   | healthcheck · build đang chạy                             |
@@ -63,3 +63,34 @@ Service worker chỉ chạy ở bản production (cổng 8080). MinIO console: h
 - **Kill switch service worker** (khi bản lỗi bị cache trên máy người dùng): `SW_KILL=1 docker compose up -d --build app` → worker tự gỡ và xoá cache; sửa lỗi xong build lại bình thường.
 - **Giám sát**: `GET /api/health` (db + s3), cảnh báo khi ổ đĩa > 80%.
 - Chuyển MinIO → AWS S3: để trống `S3_ENDPOINT`, không sửa code.
+
+## Production: https://uploadimagevtnh.click
+
+Server: `/opt/picdrop`, `.env` riêng (mật khẩu sinh ngẫu nhiên, `COMPOSE_FILE` đã gộp `docker-compose.prod.yml`).
+Đăng nhập: một tài khoản chung, `APP_USER` / `APP_PASSWORD` trong `.env` của server (đổi xong chạy `docker compose up -d`; mọi phiên cũ bị đăng xuất).
+
+Cập nhật bản mới (từ máy dev; server 1 GB RAM nên không build Next.js trên server):
+
+```bash
+docker compose build app
+docker save picdrop-app:latest | gzip -1 | ssh root@SERVER 'gunzip | docker load'
+# đổi schema/migration: copy prisma/ lên rồi trên server chạy `docker compose build migrate`
+ssh root@SERVER 'cd /opt/picdrop && docker compose up -d --no-build'
+```
+
+Backup: cron 02:30 hằng ngày → `/opt/picdrop/backups` (cùng ổ với dữ liệu: nên chép ra nơi khác).
+
+### HTTPS (Let's Encrypt)
+
+- nginx: `nginx/prod.conf` (HTTPS, HSTS, chuyển `http://` và `www` về `https://uploadimagevtnh.click`); phần chung ở `nginx/common.conf` + `nginx/app.inc`.
+- Chứng chỉ ở `/opt/picdrop/certbot/conf`, tự gia hạn bằng cron 03:17 hằng ngày (`certbot renew`, chỉ gia hạn khi còn < 30 ngày, rồi reload nginx).
+- Cấp chứng chỉ lần đầu (server mới):
+  ```bash
+  mkdir -p certbot/www certbot/conf
+  NGINX_CONF=default.conf docker compose up -d --no-build nginx   # HTTP tạm để Let's Encrypt kiểm tra
+  docker compose run --rm certbot certonly --webroot -w /var/www/certbot \
+    -d uploadimagevtnh.click -d www.uploadimagevtnh.click --register-unsafely-without-email --agree-tos
+  docker compose up -d --no-build nginx                           # chuyển sang prod.conf (HTTPS)
+  ```
+- Thử gia hạn: `docker compose run --rm certbot renew --dry-run --no-random-sleep-on-renew`
+

@@ -2,24 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  canShareFiles,
   copyText,
   downloadMany,
   downloadOne,
   downloadZip,
   formatDate,
-  shareImages,
-  useBrowserValue,
   type ImageDto,
 } from "@/lib/client";
 import { formatBytes, MAX_ZIP_FILES } from "@/lib/validators";
-import {
-  DownloadIcon,
-  LinkIcon,
-  SearchIcon,
-  ShareIcon,
-  TrashIcon,
-} from "./icons";
+import { DownloadIcon, LinkIcon, SearchIcon, TrashIcon } from "./icons";
 import { Viewer } from "./Viewer";
 
 export type ListState = {
@@ -28,8 +19,6 @@ export type ListState = {
   nextCursor: string | null;
   status: "loading" | "idle" | "error";
 };
-
-const SHARE_MAX = 10; // iOS share sheet limit for saving to Photos
 
 export function Gallery({
   list,
@@ -53,15 +42,12 @@ export function Gallery({
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState<ImageDto[] | null>(null);
-  const [sharing, setSharing] = useState(false);
   const [downloading, setDownloading] = useState<{
     done: number;
     total: number;
   } | null>(null);
   const [viewing, setViewing] = useState<number | null>(null);
   const sentinel = useRef<HTMLDivElement>(null);
-
-  const mobileShare = useBrowserValue(canShareFiles);
 
   // Infinite scroll; the "Xem thêm" button stays as a keyboard/no-JS-observer fallback.
   useEffect(() => {
@@ -108,27 +94,9 @@ export function Gallery({
     setSelected(new Set());
   };
 
-  const saveOne = async (img: ImageDto) => {
-    try {
-      if (!(await shareImages([img]))) downloadOne(img);
-    } catch {
-      downloadOne(img); // share refused (e.g. lost user gesture): plain download
-    }
-  };
-
   const saveSelected = async () => {
     const picked = list.items.filter((i) => selected.has(i.id));
     if (picked.length === 0) return;
-    if (mobileShare && picked.length <= SHARE_MAX) {
-      setSharing(true);
-      try {
-        if (await shareImages(picked)) return stopSelecting();
-      } catch {
-        notify("Không mở được bảng chia sẻ, chuyển sang tải từng ảnh");
-      } finally {
-        setSharing(false);
-      }
-    }
     setDownloading({ done: 0, total: picked.length });
     try {
       await downloadMany(picked, (done) =>
@@ -232,21 +200,13 @@ export function Gallery({
               </button>
               <button
                 type="button"
-                disabled={selected.size === 0 || sharing || !!downloading}
+                disabled={selected.size === 0 || !!downloading}
                 onClick={saveSelected}
                 className="flex h-11 flex-1 items-center justify-center gap-2 rounded-[10px] bg-slate-900 px-4 text-sm font-semibold whitespace-nowrap text-white hover:bg-slate-700 disabled:opacity-50 md:flex-none"
               >
-                {mobileShare && selected.size <= SHARE_MAX ? (
-                  <ShareIcon className="h-4 w-4" />
-                ) : (
-                  <DownloadIcon className="h-4 w-4" />
-                )}
-                {sharing ? (
-                  "Đang chuẩn bị…"
-                ) : downloading ? (
+                <DownloadIcon className="h-4 w-4" />
+                {downloading ? (
                   `Đang tải ${downloading.done}/${downloading.total}…`
-                ) : mobileShare && selected.size <= SHARE_MAX ? (
-                  `Lưu ${selected.size} ảnh`
                 ) : (
                   <>
                     <span className="md:hidden">Tải {selected.size}</span>
@@ -377,7 +337,7 @@ export function Gallery({
                 <div className="flex items-center gap-1 px-2.5 pt-2 pb-2.5 md:pr-2 md:pl-3.5">
                   <button
                     type="button"
-                    onClick={() => saveOne(img)}
+                    onClick={() => downloadOne(img)}
                     aria-label={`Tải về ${img.name}`}
                     className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-50 text-sm font-semibold text-blue-700 hover:bg-blue-100 md:h-10"
                   >
@@ -427,7 +387,7 @@ export function Gallery({
         onIndex={setViewing}
         onClose={() => setViewing(null)}
         onLoadMore={onLoadMore}
-        onDownload={saveOne}
+        onDownload={downloadOne}
       />
 
       <ConfirmDialog

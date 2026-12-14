@@ -12,6 +12,7 @@ const files = {
   photo: path.join(dir, vnName),
   png: path.join(dir, `hoang-hon-${run}.png`),
   fake: path.join(dir, `virus-${run}.jpg`),
+  big: path.join(dir, `lon-${run}.png`),
 };
 
 test.beforeAll(async () => {
@@ -26,10 +27,72 @@ test.beforeAll(async () => {
   })
     .png()
     .toFile(files.png);
+  // Noise does not compress: ~12 MB PNG, above the old 10 MB limit and the proxy's buffer.
+  await sharp({
+    create: {
+      width: 2000,
+      height: 2000,
+      channels: 3,
+      background: "#000",
+      noise: { type: "gaussian", mean: 128, sigma: 60 },
+    },
+  })
+    .png()
+    .toFile(files.big);
   writeFileSync(
     files.fake,
     Buffer.concat([Buffer.from("MZ"), Buffer.alloc(256)]),
   );
+});
+
+const USER = process.env.E2E_USER ?? "admin";
+const PASSWORD = process.env.E2E_PASSWORD ?? "picdrop-local";
+
+async function login(page: Page, password = PASSWORD) {
+  await page.goto("/login");
+  await page.getByLabel("Tên đăng nhập").fill(USER);
+  await page.getByLabel("Mật khẩu").fill(password);
+  await page.getByRole("button", { name: "Đăng nhập" }).click();
+}
+
+// Other tests reuse the session saved by e2e/auth.setup.ts; these two start logged out.
+test.describe(() => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test("login: logged out → redirected, API refused, wrong password", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await page.request.get("/api/images")).status()).toBe(401);
+    expect((await page.request.get("/api/health")).status()).toBe(200);
+    const anonUpload = await page.request.post("/api/uploads", {
+      multipart: {
+        files: {
+          name: "x.png",
+          mimeType: "image/png",
+          buffer: Buffer.from("x"),
+        },
+      },
+    });
+    expect(anonUpload.status()).toBe(401);
+
+    await login(page, "wrong");
+    await expect(
+      page.getByText("Sai tên đăng nhập hoặc mật khẩu."),
+    ).toBeVisible();
+    await expect(page.getByLabel("Tên đăng nhập")).toHaveValue(USER);
+  });
+
+  test("login → library → logout", async ({ page }) => {
+    await login(page);
+    await expect(page.getByRole("heading", { name: /Thư viện/ })).toBeVisible();
+    expect((await page.request.get("/api/images")).status()).toBe(200);
+
+    await page.getByRole("button", { name: "Đăng xuất" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await page.request.get("/api/images")).status()).toBe(401);
+  });
 });
 
 async function upload(page: Page, paths: string[]) {
@@ -63,6 +126,24 @@ test("upload → library → download keeps the Vietnamese name", async ({
     .getByRole("button", { name: /Tải về/ })
     .click();
   expect((await download).suggestedFilename()).toBe(vnName);
+});
+
+test("an image over 10 MB uploads intact", async ({ page }) => {
+  const size = (await import("node:fs")).statSync(files.big).size;
+  expect(size).toBeGreaterThan(10 * 1024 * 1024);
+  await page.goto("/");
+  await upload(page, [files.big]);
+  await expect(card(page, `lon-${run}.png`)).toBeVisible({ timeout: 30_000 });
+  // The finished row leaves the upload queue on its own after ~1 s
+  await expect(
+    page.locator("#upload li").filter({ hasText: `lon-${run}.png` }),
+  ).toHaveCount(0, { timeout: 3000 });
+  const list = await (
+    await page.request.get(`/api/images?q=lon-${run}`)
+  ).json();
+  expect(list.items[0].size).toBe(size);
+  expect(list.items[0].width).toBe(2000);
+  await page.request.delete(`/api/images/${list.items[0].id}`);
 });
 
 test("click a thumbnail to view the full image", async ({ page }) => {
@@ -111,6 +192,7 @@ test("download selected images as separate files", async ({ page }) => {
 
 test("select all also picks images not loaded yet", async ({ page }) => {
   await page.goto("/");
+  await expect(page.locator("#gallery li").first()).toBeVisible(); // total is 0 until the list loads
   const total = Number(
     (await page.locator("#gallery h2").textContent())?.match(/(\d+) ảnh/)?.[1],
   );
@@ -198,12 +280,14 @@ test("security headers", async ({ request }) => {
 test("mobile layout @mobile", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Tải ảnh lên" })).toBeVisible();
-  // 2 columns on a phone
-  const boxes = await page
-    .locator("#gallery li")
-    .evaluateAll((els) =>
-      els.slice(0, 3).map((e) => Math.round(e.getBoundingClientRect().top)),
-    );
-  expect(boxes[0]).toBe(boxes[1]);
-  expect(boxes[2]).toBeGreaterThan(boxes[0]);
+  // 2 columns on a phone: a card is less than half the screen wide
+  const card = page.locator("#gallery li").first();
+  await expect(card).toBeVisible();
+  const width = (await card.boundingBox())!.width;
+  expect(width).toBeLessThan(page.viewportSize()!.width / 2);
+
+  // "Tải về" saves the file directly (no share sheet)
+  const download = page.waitForEvent("download");
+  await card.getByRole("button", { name: /^Tải về/ }).click();
+  expect((await download).suggestedFilename()).toBeTruthy();
 });

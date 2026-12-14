@@ -1,8 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { SESSION_COOKIE, verifySession } from "@/lib/session";
+
+// Reachable without a session: the login form, the offline fallback, the uptime probe.
+const PUBLIC = new Set(["/login", "/offline", "/api/health"]);
 
 // Strict CSP: scripts only from this origin or carrying this request's nonce.
 // Next.js reads the nonce from the request's CSP header and puts it on its own scripts.
 export function proxy(req: NextRequest) {
+  const path = req.nextUrl.pathname;
+  const authed = verifySession(req.cookies.get(SESSION_COOKIE)?.value);
+  if (!authed && !PUBLIC.has(path)) {
+    if (path.startsWith("/api/")) {
+      return Response.json({ error: "Chưa đăng nhập" }, { status: 401 });
+    }
+    return NextResponse.redirect(new URL("/login", req.url));
+  }
+  if (authed && path === "/login")
+    return NextResponse.redirect(new URL("/", req.url));
+  if (path.startsWith("/api/")) return NextResponse.next(); // JSON/images: no CSP nonce needed
+
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDev = process.env.NODE_ENV === "development";
   const csp = [
@@ -30,12 +46,9 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // Pages only: API responses, static files and the service worker need no nonce.
+  // Everything but build assets and the PWA files (install must work before login).
   matcher: [
-    {
-      source:
-        "/((?!api/|_next/static|_next/image|icons/|sw.js|manifest.webmanifest|icon.svg|favicon.ico).*)",
-      missing: [{ type: "header", key: "next-router-prefetch" }],
-    },
+    // api/uploads checks the session itself (large bodies must not pass through here).
+    "/((?!api/uploads|_next/static|_next/image|icons/|sw.js|manifest.webmanifest|icon.svg|favicon.ico).*)",
   ],
 };

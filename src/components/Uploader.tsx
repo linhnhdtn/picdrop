@@ -2,12 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ImageDto } from "@/lib/client";
-import {
-  formatBytes,
-  MAX_FILE_BYTES,
-  MAX_FILE_MB,
-  MAX_FILES_PER_REQUEST,
-} from "@/lib/validators";
+import { formatBytes, MAX_FILES_PER_REQUEST } from "@/lib/validators";
 import { CloseIcon, RetryIcon, UploadIcon } from "./icons";
 
 const ACCEPT = "image/jpeg,image/png,image/webp,image/gif"; // iOS converts HEIC to JPG for these
@@ -50,7 +45,9 @@ function upload(
         fail(
           xhr.status === 429
             ? "Tải lên quá nhanh, thử lại sau"
-            : `Lỗi ${xhr.status}`,
+            : xhr.status === 413
+              ? "Ảnh quá lớn (tối đa 200 MB)"
+              : `Lỗi ${xhr.status}`,
         );
       }
     };
@@ -63,6 +60,8 @@ function upload(
   xhr.send(form);
   return { xhr, done };
 }
+
+let seq = 0;
 
 export function Uploader({
   online,
@@ -102,6 +101,7 @@ export function Uploader({
         .then((img) => {
           patch(item.key, { status: "done", loaded: item.file.size });
           onUploaded(img);
+          setTimeout(() => remove(item), 1000); // done rows clear themselves; errors stay
         })
         .catch((e: Error & { retryable?: boolean }) =>
           patch(
@@ -135,13 +135,11 @@ export function Uploader({
       // Quick client-side checks; the server re-checks the real bytes.
       const error = !ACCEPT.split(",").includes(file.type)
         ? "Chỉ nhận JPG, PNG, WEBP, GIF"
-        : file.size > MAX_FILE_BYTES
-          ? `Ảnh vượt quá ${MAX_FILE_MB} MB`
-          : undefined;
+        : undefined;
       const preview = error ? "" : URL.createObjectURL(file);
       if (preview) previews.current.add(preview);
       return {
-        key: crypto.randomUUID(),
+        key: `${Date.now()}-${++seq}`, // not crypto.randomUUID: missing on plain-HTTP origins
         file,
         preview,
         status: error ? "error" : "queued",
@@ -251,7 +249,7 @@ export function Uploader({
         </button>
         <div className="text-[13px] text-slate-500">
           {online
-            ? `JPG, PNG, WEBP, GIF · tối đa ${MAX_FILE_MB} MB/ảnh · tối đa ${MAX_FILES_PER_REQUEST} ảnh mỗi lần`
+            ? `JPG, PNG, WEBP, GIF · tối đa ${MAX_FILES_PER_REQUEST} ảnh mỗi lần`
             : "Đang offline: không thể tải ảnh lên"}
         </div>
       </div>
