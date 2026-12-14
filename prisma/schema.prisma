@@ -1,0 +1,25 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Image {
+  id           String    @id @default(uuid()) @db.Uuid
+  originalName String    @db.VarChar(255)
+  searchName   String    @default("") @db.VarChar(255) // lower-case, no diacritics: accent-insensitive search
+  storageKey   String    @unique @db.VarChar(255) // original/<uuid>.<ext>
+  thumbKey     String    @db.VarChar(255) // thumbs/<uuid>.webp
+  mimeType     String    @db.VarChar(50)
+  sizeBytes    BigInt
+  width        Int?
+  height       Int?
+  checksum     String    @db.VarChar(64) // sha256
+  createdAt    DateTime  @default(now())
+  deletedAt    DateTime?
+
+  @@index([createdAt(sort: Desc)])
+}

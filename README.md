@@ -1,36 +1,65 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PicDrop
 
-## Getting Started
+Web app (PWA) để upload, xem và tải ảnh nội bộ. Plan: `Plan dự án PicDrop – Web upload & tải ảnh (PWA).md`.
 
-First, run the development server:
+Stack: Next.js 16 + TypeScript + Tailwind, PostgreSQL 16 + Prisma 7, MinIO (S3 API, image `pgsty/minio`), sharp, Nginx.
+MVP **không có đăng nhập**: chỉ mở trong mạng nội bộ/VPN khi lên server.
+
+## Chạy local
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env          # sửa mật khẩu
+npm install                   # tự chạy `prisma generate`
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+**Chạy đủ stack giống production** → http://localhost:8080
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+docker compose up -d --build
+npm run db:seed               # (tuỳ chọn) 30 ảnh mẫu
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+**Dev (hot reload)** → http://localhost:3000 (cổng bận thì `npx next dev -p 3100`)
 
-## Learn More
+```bash
+docker compose up -d db minio minio-init
+npm run db:migrate
+npm run dev
+```
 
-To learn more about Next.js, take a look at the following resources:
+Service worker chỉ chạy ở bản production (cổng 8080). MinIO console: http://localhost:9001.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Scripts
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Lệnh                                          | Việc                                                     |
+| --------------------------------------------- | -------------------------------------------------------- |
+| `npm run lint` / `typecheck` / `format:check` | Kiểm tra code                                            |
+| `npm test` / `npm run test:coverage`          | Unit test `src/lib` (coverage dòng ≥ 70%)                |
+| `npm run test:e2e`                            | Playwright, chạy vào stack đang chạy (`E2E_BASE_URL`)    |
+| `npm run db:migrate` / `db:seed`              | Migration (dev) / seed ảnh mẫu                           |
+| `npm run purge`                               | Xoá hẳn ảnh đã xoá mềm quá `PURGE_AFTER_DAYS` (mặc định 7) |
+| `npm run backup` / `restore`                  | Backup / restore DB + bucket                             |
 
-## Deploy on Vercel
+## API
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Method | Endpoint                         | Ghi chú                                                   |
+| ------ | -------------------------------- | --------------------------------------------------------- |
+| POST   | `/api/uploads`                   | multipart `files` (≤20 file, ≤10 MB), kết quả theo từng file |
+| GET    | `/api/images?q=&cursor=`         | 24 ảnh/trang, tìm không dấu                               |
+| GET    | `/api/images/:id/thumb`          | WEBP 480px, cache immutable                               |
+| GET    | `/api/images/:id/download`       | ảnh gốc, tên file UTF-8 (`?inline=1` cho share sheet)     |
+| POST   | `/api/images/zip`                | `{ ids: [] }` hoặc `{ all: true }`, ≤200 ảnh / 1 GB, stream |
+| DELETE | `/api/images/:id`                | xoá mềm                                                   |
+| GET    | `/api/health` · `/api/version`   | healthcheck · build đang chạy                             |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Vận hành
+
+- **Backup hằng ngày** (cron): `30 2 * * * cd /opt/picdrop && bash scripts/backup.sh >> backups/backup.log 2>&1`
+  → `backups/db/*.dump` (giữ 14 bản, `KEEP=`) + `backups/objects/` (mirror bucket). Copy thư mục `backups/` sang ổ/máy khác.
+- **Diễn tập restore mỗi tháng**: `bash scripts/restore.sh backups/db/<file>.dump picdrop_restore_test`, so số dòng, rồi `docker compose exec db dropdb -U picdrop picdrop_restore_test`.
+- **Restore thật**: `docker compose stop app` → `bash scripts/restore.sh backups/db/<file>.dump` → `docker compose start app`.
+- **Dọn ảnh đã xoá** (cron hằng ngày): `docker compose run --rm migrate npm run purge` hoặc `npm run purge` trên host.
+- **Cập nhật app**: `docker compose up -d --build app`. Người đang mở app thấy toast "Có bản mới – Tải lại".
+- **Kill switch service worker** (khi bản lỗi bị cache trên máy người dùng): `SW_KILL=1 docker compose up -d --build app` → worker tự gỡ và xoá cache; sửa lỗi xong build lại bình thường.
+- **Giám sát**: `GET /api/health` (db + s3), cảnh báo khi ổ đĩa > 80%.
+- Chuyển MinIO → AWS S3: để trống `S3_ENDPOINT`, không sửa code.
